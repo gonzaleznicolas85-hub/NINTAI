@@ -34,8 +34,8 @@ vercel --prod
 
 ## Conectar el backend real (Google Sheets)
 
-1. Adentro de la carpeta `backend-google-sheets/` está `Code.gs`.
-2. Creá una Google Sheet nueva → Extensiones → Apps Script → pegá todo `Code.gs`.
+1. Adentro de la carpeta `backend-google-sheets/` está `Código.js`.
+2. Creá una Google Sheet nueva → Extensiones → Apps Script → pegá todo `Código.js`.
 3. Ejecutá la función `setup` una vez (crea todas las hojas y encabezados).
 4. Implementar → Nueva implementación → Aplicación web → Ejecutar como "Yo",
    acceso "Cualquier usuario". Copiá la URL `/exec`.
@@ -60,13 +60,23 @@ src/
 
 Para probar sin tocar la planilla, agregá `?demo` a la URL.
 
-## Columnas de la hoja Ventas
+## Actualizar el Apps Script
 
-Además de las originales, la fila 1 de **Ventas** tiene que incluir `pagos`,
-`fechaEntrega` y `telefono` (al final, en cualquier orden). Sin esas columnas el
-script descarta esos datos. La app avisa en Inicio si falta alguna.
+El código vive en `backend-google-sheets/` y se publica con [clasp](https://github.com/google/clasp).
+Se usa la cuenta dueña de la planilla: si publica otra, la web deja de tener acceso a los datos.
 
-**No vuelvas a ejecutar `setup` en Apps Script**: borra el contenido de todas las hojas.
+```bash
+npm install -g @google/clasp
+clasp --user nintai login                # una sola vez, con la cuenta dueña
+cd backend-google-sheets
+clasp --user nintai push
+clasp --user nintai update-deployment <ID que figura en src/config.js>
+```
+
+Actualizar esa misma implementación mantiene la dirección. Para volver atrás, sumale `-V 4` (o la versión que quieras).
+
+Para guardar un campo nuevo, agregalo a `SHEETS` en `Código.js`: la columna se crea sola
+al final de la hoja.
 
 ## Datos precargados
 

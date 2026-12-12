@@ -6,7 +6,7 @@
  * INSTALACIÓN
  * 1. Andá a https://sheets.google.com y creá una planilla nueva (o usá una existente).
  * 2. Extensiones > Apps Script.
- * 3. Borrá el contenido de Code.gs y pegá TODO este archivo.
+ * 3. Borrá el contenido de Código.gs y pegá TODO este archivo.
  * 4. Ejecutá una vez la función `setup` (menú Ejecutar > setup). Te va a pedir
  *    permisos: aceptalos (ahora incluye acceso a Drive, para guardar comprobantes).
  *    Esto crea todas las hojas con sus encabezados.
@@ -14,14 +14,12 @@
  *      - Ejecutar como: Yo
  *      - Quién tiene acceso: Cualquier usuario
  * 6. Copiá la URL que te da ("Web app URL") y pegala en el código del frontend
- *    (constante DEFAULT_API_URL en NintaiApp.jsx).
+ *    (constante API_URL en src/config.js).
  *
- * SI YA TENÍAS UNA VERSIÓN ANTERIOR DESPLEGADA
- * - Volvé a pegar este archivo completo, volvé a ejecutar `setup` una vez
- *   (esto recrea los encabezados con las columnas nuevas de comprobantes/color),
- *   y en Apps Script hacé Implementar > Gestionar implementaciones > ✏️ en tu
- *   implementación activa > Versión "Nueva versión" > Implementar. Sin este
- *   paso, la URL sigue sirviendo el código viejo aunque hayas guardado el archivo.
+ * PARA ACTUALIZARLO
+ *   Desde la carpeta backend-google-sheets del repo, con clasp: ver README.
+ *   Para guardar un campo nuevo alcanza con sumarlo a SHEETS: la columna se crea
+ *   sola al final de la hoja, sin tocar los datos que ya están.
  *
  * ENDPOINTS
  *   GET  ?sheet=Ventas                          -> lista todas las filas como JSON
@@ -39,7 +37,7 @@
 const SHEETS = {
   Productos: ['id','categoria','nombre','variante','tamaño','pesoGramos','horasImpresion','costoFilamento','costoLuz','manoObra','insumos','packaging','costoFinal','margen','precioVenta','ganancia','activo','tagline','descripcion','medidas','luz','alimentacion','coloresDisponibles','imagenNombre','imagenUrl'],
   Insumos: ['id','tipo','material','color','acabado','marca','pesoRollo','costoRollo','costoPorGramo','stockRestante'],
-  Ventas: ['id','fecha','cliente','productoId','productoNombre','descripcionMedida','color','colorTulipa','colorBase','cantidad','precioUnitario','total','canal','metodoPago','estado','notas','comprobanteNombre','comprobanteUrl'],
+  Ventas: ['id','fecha','cliente','productoId','productoNombre','descripcionMedida','color','colorTulipa','colorBase','cantidad','precioUnitario','total','canal','metodoPago','estado','notas','comprobanteNombre','comprobanteUrl','pagos','fechaEntrega','telefono'],
   Gastos: ['id','fecha','categoria','descripcion','monto','tipo','comprobante'],
   GastosRecurrentes: ['id','concepto','monto','frecuencia','proximoPago','activo','categoria'],
   Presupuestos: ['id','fecha','cliente','telefono','contacto','items','total','validoHasta','estado','notas'],
@@ -49,26 +47,26 @@ const SHEETS = {
   CostosFijos: ['id','concepto','valor'],
 };
 
+// Crea las hojas y columnas que falten. Se puede ejecutar las veces que haga falta:
+// nunca borra ni pisa datos.
 function setup() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   Object.keys(SHEETS).forEach(name => {
-    let sh = ss.getSheetByName(name);
-    if (!sh) sh = ss.insertSheet(name);
-    sh.clear();
-    sh.getRange(1, 1, 1, SHEETS[name].length).setValues([SHEETS[name]]);
+    const sh = ss.getSheetByName(name) || ss.insertSheet(name);
+    headers_(sh);
     sh.setFrozenRows(1);
   });
   // Elimina la hoja por defecto "Hoja1" si quedó vacía
   const def = ss.getSheetByName('Hoja 1') || ss.getSheetByName('Sheet1');
-  if (def && ss.getSheets().length > Object.keys(SHEETS).length) ss.deleteSheet(def);
+  if (def && def.getLastRow() === 0) ss.deleteSheet(def);
 
-  // Semillas: canales y costos fijos según tu libro contable actual
-  setRows_('CanalesPrecios', [
+  // Valores iniciales, solo si la hoja está vacía
+  if (sheet_('CanalesPrecios').getLastRow() < 2) setRows_('CanalesPrecios', [
     { canal: 'Instagram (Efectivo)', comisionPct: 0, impuestosPct: 0, multiplicador: 1 },
     { canal: 'Mercado Libre (Clásica)', comisionPct: 15, impuestosPct: 10, multiplicador: 1.33 },
     { canal: 'Tiendanube', comisionPct: 2, impuestosPct: 0, multiplicador: 1.02 },
   ]);
-  setRows_('CostosFijos', [
+  if (sheet_('CostosFijos').getLastRow() < 2) setRows_('CostosFijos', [
     { concepto: 'Consumo Promedio (W)', valor: 160 },
     { concepto: 'Precio kWh (Factura)', valor: 203.5 },
     { concepto: 'Vida Útil Impresora (hs)', valor: 4000 },
@@ -143,8 +141,32 @@ function sheet_(name) {
   return sh;
 }
 
+// Devuelve los encabezados y, si a la hoja le falta alguna columna de SHEETS, la agrega al final.
 function headers_(sh) {
-  return sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
+  const faltan = actuales => (SHEETS[sh.getName()] || []).filter(c => actuales.indexOf(c) === -1);
+  let actuales = leerEncabezados_(sh);
+  if (!faltan(actuales).length) return actuales;
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    actuales = leerEncabezados_(sh); // otra ejecución pudo haberlas agregado recién
+    const nuevas = faltan(actuales);
+    if (nuevas.length) {
+      const total = actuales.length + nuevas.length;
+      if (sh.getMaxColumns() < total) sh.insertColumnsAfter(sh.getMaxColumns(), total - sh.getMaxColumns());
+      sh.getRange(1, actuales.length + 1, 1, nuevas.length).setValues([nuevas]);
+      SpreadsheetApp.flush();
+    }
+    return actuales.concat(nuevas);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function leerEncabezados_(sh) {
+  const n = sh.getLastColumn();
+  return n ? sh.getRange(1, 1, 1, n).getValues()[0] : [];
 }
 
 function getAllRows_(name) {
