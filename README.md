@@ -39,8 +39,7 @@ vercel --prod
 3. Ejecutá la función `setup` una vez (crea todas las hojas y encabezados).
 4. Implementar → Nueva implementación → Aplicación web → Ejecutar como "Yo",
    acceso "Cualquier usuario". Copiá la URL `/exec`.
-5. En la app publicada, andá a **Configuración** y pegá esa URL en "Backend en
-   Google Sheets" → Conectar.
+5. Pegá esa URL en `src/config.js`.
 
 Desde ese momento cada venta, gasto, producto o presupuesto que cargues en la
 web se guarda en tu planilla de Google Sheets.
@@ -49,16 +48,26 @@ web se guarda en tu planilla de Google Sheets.
 
 ```
 src/
-  NintaiApp.jsx     ← toda la app (dashboard, ventas, productos, finanzas...)
-  main.jsx          ← punto de entrada de React
-  index.css         ← reset mínimo
-backend-google-sheets/
-  Code.gs           ← backend Apps Script (API sobre Google Sheets)
+  NintaiApp.jsx     ← navegación y estructura general
+  config.js         ← URL del Apps Script (tu Google Sheet)
+  data.js           ← lectura y escritura en la planilla, copia local
+  lib.js            ← cálculos, fechas, textos de WhatsApp
+  ui.jsx            ← botones, ventanas, filtros y demás piezas comunes
+  index.css         ← estilos
+  views/            ← una pantalla (o grupo) por archivo
+  seeds.js          ← datos de ejemplo del modo demo
 ```
+
+Para probar sin tocar la planilla, agregá `?demo` a la URL.
+
+## Columnas de la hoja Ventas
+
+Además de las originales, la fila 1 de **Ventas** tiene que incluir `pagos`,
+`fechaEntrega` y `telefono` (al final, en cualquier orden). Sin esas columnas el
+script descarta esos datos. La app avisa en Inicio si falta alguna.
+
+**No vuelvas a ejecutar `setup` en Apps Script**: borra el contenido de todas las hojas.
 
 ## Datos precargados
 
-La app viene con los datos reales de tu libro contable actual (productos,
-ventas históricas, insumos/filamentos, canales de venta y costos fijos) para
-que la veas funcionando desde el primer minuto. Podés editar o borrar todo
-libremente una vez conectada a tu Google Sheet.
+`src/seeds.js` trae datos de ejemplo que solo se ven en el modo demo.
