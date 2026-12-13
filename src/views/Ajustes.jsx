@@ -4,7 +4,8 @@ import { Btn, BtnBorrar, Empty, Field, Head, Num, Select, Sheet } from "../ui.js
 import { copiar, costoHora, fmtDate, isoDate, itemsDe, money, porFechaDesc, uid, UMBRAL_STOCK_BAJO } from "../lib.js";
 import { DEMO } from "../data.js";
 
-const CF = [["consumoW", "Consumo de la impresora (W)"], ["precioKwh", "Precio del kWh"], ["vidaUtilHs", "Vida útil (horas)"], ["costoEquipo", "Costo del equipo"]];
+const CF = [["consumoW", "Consumo de la impresora (W)"], ["precioKwh", "Precio del kWh"], ["vidaUtilHs", "Vida útil (horas)"], ["costoEquipo", "Costo del equipo"],
+  ["pla", "Kilo de PLA ($)"], ["petg", "Kilo de PETG ($)"], ["horasDia", "Horas de impresión por día"]];
 
 // Formulario genérico: campos = [[clave, etiqueta, "num" | "txt"]]
 function Form({ titulo, item, campos, onGuardar, onBorrar, onClose, children }) {
@@ -101,6 +102,14 @@ export function Facturacion({ s, ventaInicial }) {
 export default function Ajustes({ s }) {
   const [canal, setCanal] = useState(null);
   const [cf, setCf] = useState(false);
+  const [wa, setWa] = useState(String(s.costos.whatsapp || ""));
+  const [copiando, setCopiando] = useState(false);
+  const waNum = wa.replace(/\D/g, "");
+  async function copiarAhora() {
+    setCopiando(true);
+    try { await s.hacerCopia(true); s.avisar("Copia de seguridad lista en tu Drive"); } catch (e) { console.error(e); s.avisar("No se pudo hacer la copia.", "error"); }
+    setCopiando(false);
+  }
   return (
     <div className="page">
       <Head title="Ajustes" />
@@ -114,9 +123,25 @@ export default function Ajustes({ s }) {
         </section>
         <section className="card">
           <div className="section-title"><h2>Costo de impresión</h2><Btn size="sm" onClick={() => setCf(true)}>Editar</Btn></div>
-          <p className="small muted">Cada hora de impresión te cuesta {money(costoHora(s.costos))}.</p>
-          <div className="list">{CF.map(([k, l]) => <div className="row" key={k}><span className="row-main">{l}</span><b>{Number(s.costos[k]).toLocaleString("es-AR")}</b></div>)}</div>
+          <p className="small muted">Cada hora de impresión te cuesta {money(costoHora(s.costos))}. Para que un cambio del filamento llegue a tus precios, hacelo desde Productos, en «Precios».</p>
+          <div className="list">{CF.map(([k, l]) => <div className="row" key={k}><span className="row-main">{l}</span><b>{Number(s.costos[k]) ? Number(s.costos[k]).toLocaleString("es-AR") : "Sin cargar"}</b></div>)}</div>
         </section>
+        <section className="card stack">
+          <h2>Catálogo para clientes</h2>
+          <Field label="WhatsApp que recibe las consultas" hint="Queda público. Si lo dejás vacío, las consultas van a tu Instagram."><input type="tel" inputMode="tel" placeholder="Ej: 2235551234" value={wa} onChange={(e) => setWa(e.target.value)} /></Field>
+          <div><Btn disabled={waNum === String(s.costos.whatsapp || "")} onClick={() => { s.setCosto("whatsapp", Number(waNum) || ""); s.avisar("WhatsApp guardado"); }}>Guardar</Btn></div>
+        </section>
+        {!DEMO && (
+          <section className="card stack">
+            <h2>Copia de seguridad</h2>
+            <p className="small muted">Una vez por semana, al abrir la app, se guarda una copia de la planilla en tu Google Drive. Quedan las últimas 8.</p>
+            <p>{s.copia?.fecha ? <>Última copia: <b>{new Date(s.copia.fecha).toLocaleDateString("es-AR")}</b></> : "Todavía no hay copias."}</p>
+            <div className="head-actions">
+              <Btn disabled={copiando} onClick={copiarAhora}>{copiando ? "Copiando…" : "Hacer una ahora"}</Btn>
+              {s.copia?.carpeta && <a className="btn btn-ghost" href={s.copia.carpeta} target="_blank" rel="noreferrer">Ver copias</a>}
+            </div>
+          </section>
+        )}
       </div>
       <p className="small muted">{DEMO ? "Modo demo: nada de lo que cambies se guarda." : "Los datos se guardan en tu Google Sheet y queda una copia en este dispositivo para abrir más rápido."}</p>
       {canal && (

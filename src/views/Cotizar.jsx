@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Plus, X, MessageCircle, Copy, ShoppingBag, ChevronRight, Calculator, Lamp, Sprout, Box } from "lucide-react";
-import { Btn, Field, Filtros, Head, Num, Select, Sheet, Stepper, Empty } from "../ui.jsx";
+import { Plus, X, MessageCircle, Copy, ShoppingBag, ChevronRight, Calculator, Image as Imagen } from "lucide-react";
+import { Btn, Field, Filtros, Foto, Head, Num, Select, Sheet, Stepper, Empty } from "../ui.jsx";
 import {
-  addDays, abrirWhatsapp, calcularCosto, clientesDe, copiar, incluye, isoDate, itemsDe, METODOS_PAGO, money,
-  nombreProducto, precioCanal, redondear, repartirTotal, textoPresupuesto, totales, uid, urlImagen,
+  addDays, abrirWhatsapp, calcularCosto, clientesDe, copiar, fmtDate, incluye, isoDate, itemsDe, MATERIALES, METODOS_PAGO, money,
+  nombreProducto, precioCanal, precioKilo, redondear, repartirTotal, revisarMaterial, sugerirEntrega, textoPresupuesto,
+  totales, uid,
 } from "../lib.js";
+import ImagenPresupuesto from "./ImagenPresupuesto.jsx";
 
 export const borradorNuevo = (extra = {}) => ({
   id: null, cliente: "", telefono: "", canal: "", items: [], descuento: 0, sena: 50, dias: 7, ...extra,
@@ -17,18 +19,6 @@ export function borradorDe(p) {
     id: p.id, cliente: p.cliente, telefono: String(p.telefono || ""), items, canal: items[0]?.canal || "",
     sena: items[0]?.sena ?? 50, descuento: items[0]?.descuento ?? (subtotal ? Math.round((1 - p.total / subtotal) * 100) : 0),
   });
-}
-
-export function Foto({ p }) {
-  const [falla, setFalla] = useState(false);
-  const Icono = /l[aá]mpara/i.test(p.categoria) ? Lamp : /maceta/i.test(p.categoria) ? Sprout : Box;
-  return (
-    <span className="thumb">
-      {p.imagenUrl && !falla
-        ? <img src={urlImagen(p.imagenUrl)} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setFalla(true)} />
-        : <Icono size={26} strokeWidth={1.5} aria-hidden />}
-    </span>
-  );
 }
 
 // Campos de cliente con autocompletado: elegir uno conocido trae su teléfono.
@@ -54,20 +44,28 @@ export function CamposCliente({ s, value, onChange }) {
 }
 
 function AMedida({ s, onAdd, onClose }) {
-  const filamentos = s.insumos.filter((i) => Number(i.costoPorGramo) > 0);
+  // Primero el precio general de cada material; después, cada rollo con su propio costo.
+  const filamentos = [
+    ...MATERIALES.map((m) => ({ clave: m, material: m, gramo: precioKilo(s.costos, m) / 1000, nombre: m })),
+    ...s.insumos.map((i) => ({ clave: i.id, material: i.material || "PLA", gramo: Number(i.costoPorGramo), nombre: [i.marca, i.material, i.color].filter(Boolean).join(" ") })),
+  ].filter((x) => x.gramo > 0);
   const [f, setF] = useState({
-    nombre: "", cantidad: 1, gramos: "", horas: "", costoGramo: filamentos[0]?.costoPorGramo ?? 20,
+    nombre: "", cantidad: 1, gramos: "", horas: "", filamento: filamentos[0]?.clave,
     manoObra: "", insumos: "", packaging: 1203, margen: 0.5, precio: "",
   });
   const set = (c) => setF((x) => ({ ...x, ...c }));
-  const calc = calcularCosto(f, s.costos);
+  const fil = filamentos.find((x) => x.clave === f.filamento);
+  const calc = calcularCosto({ ...f, costoGramo: fil?.gramo }, s.costos);
   const conCosto = Number(f.gramos) > 0 || Number(f.horas) > 0;
   const precio = f.precio !== "" ? Number(f.precio) : conCosto ? calc.precio : 0;
   return (
     <Sheet
       title="Producto a medida" onClose={onClose}
       footer={
-        <Btn kind="accent" disabled={!f.nombre.trim() || !precio} onClick={() => onAdd({ nombre: f.nombre.trim(), cantidad: f.cantidad, precio, costo: conCosto ? calc.costoFinal : null })}>
+        <Btn kind="accent" disabled={!f.nombre.trim() || !precio} onClick={() => onAdd({
+          nombre: f.nombre.trim(), cantidad: f.cantidad, precio, costo: conCosto ? calc.costoFinal : null,
+          gramos: Number(f.gramos) || 0, horas: Number(f.horas) || 0, material: fil?.material || "PLA",
+        })}>
           <Plus size={16} /> Agregar por {money(precio * f.cantidad)}
         </Btn>
       }
@@ -77,11 +75,8 @@ function AMedida({ s, onAdd, onClose }) {
         <Field label="Peso (gramos)"><Num value={f.gramos} onChange={(v) => set({ gramos: v })} placeholder="120" /></Field>
         <Field label="Horas de impresión"><Num value={f.horas} onChange={(v) => set({ horas: v })} placeholder="6" /></Field>
         <Field label="Filamento" wide>
-          <select value={f.costoGramo} onChange={(e) => set({ costoGramo: e.target.value })}>
-            {filamentos.length === 0 && <option value={20}>$20 por gramo</option>}
-            {[...new Map(filamentos.map((i) => [i.costoPorGramo, i])).values()].map((i) => (
-              <option key={i.id} value={i.costoPorGramo}>{i.marca} {i.material} — ${i.costoPorGramo} por gramo</option>
-            ))}
+          <select value={f.filamento} onChange={(e) => set({ filamento: e.target.value })}>
+            {filamentos.map((x) => <option key={x.clave} value={x.clave}>{x.nombre}: {money(x.gramo * 1000)} el kilo</option>)}
           </select>
         </Field>
       </div>
@@ -110,9 +105,24 @@ function AMedida({ s, onAdd, onClose }) {
 }
 
 // Convierte los ítems de una cotización en pedidos. La seña se imputa a los pedidos en orden.
+const hs = (n) => `${Math.round(n)} h`;
+
+function AvisoEntrega({ e, porDia, elegida }) {
+  if (!e.propias && !e.enCola) return <p className="small muted wide">Cargá las horas de impresión del producto para que la app calcule la fecha.</p>;
+  return (
+    <p className="small muted wide">
+      Podés llegar el <b>{fmtDate(e.fecha)}</b>: {e.enCola > 0 && `${hs(e.enCola)} de impresión en cola + `}
+      {e.propias ? `${hs(e.propias)} de este pedido` : "este pedido, que no tiene horas cargadas"}, a {porDia} h por día y un día para terminarlo.
+      {e.sinHoras > 0 && ` No cuenta ${e.sinHoras} en curso sin horas cargadas.`}
+      {elegida && elegida < e.fecha && <b className="bad"> La fecha elegida es muy justa.</b>}
+    </p>
+  );
+}
+
 export function ConfirmarPedido({ s, datos, onClose, onListo }) {
+  const [entrega] = useState(() => sugerirEntrega(datos.items, s));
   const [f, setF] = useState({
-    cliente: datos.cliente, telefono: String(datos.telefono || ""), fechaEntrega: addDays(isoDate(), 7), metodoPago: "Transferencia",
+    cliente: datos.cliente, telefono: String(datos.telefono || ""), fechaEntrega: entrega.propias || entrega.enCola ? entrega.fecha : addDays(isoDate(), 7), metodoPago: "Transferencia",
     recibido: "", notas: "",
   });
   const set = (c) => setF((x) => ({ ...x, ...c }));
@@ -130,6 +140,7 @@ export function ConfirmarPedido({ s, datos, onClose, onListo }) {
       s.add("ventas", {
         id: uid(), fecha: hoy, cliente: f.cliente.trim(), telefono: f.telefono, productoId: prod ? prod.id : "",
         productoNombre: it.nombre, descripcionMedida: prod ? "" : it.nombre,
+        ...(prod ? {} : { gramos: it.gramos || "", horas: it.horas || "", material: it.material || "" }),
         color: lampara ? "" : it.color || "", colorTulipa: lampara ? it.color || "" : "", colorBase: "",
         cantidad: it.cantidad, precioUnitario: montos[i] / it.cantidad, total: montos[i],
         canal: datos.canal, metodoPago: f.metodoPago, estado: "Ingresado", notas: f.notas,
@@ -147,6 +158,7 @@ export function ConfirmarPedido({ s, datos, onClose, onListo }) {
         <CamposCliente s={s} value={f} onChange={set} />
         <Field label="Entrega prometida"><input type="date" value={f.fechaEntrega} onChange={(e) => set({ fechaEntrega: e.target.value })} /></Field>
         <Field label="Forma de pago"><Select value={f.metodoPago} options={METODOS_PAGO} onChange={(v) => set({ metodoPago: v })} /></Field>
+        <AvisoEntrega e={entrega} porDia={Number(s.costos.horasDia) || 12} elegida={f.fechaEntrega} />
         <Field label="¿Cuánto te pagó ya?" wide><Num value={f.recibido} placeholder="0" max={datos.total} onChange={(v) => set({ recibido: v === "" ? "" : String(Math.min(Number(v), datos.total)) })} /></Field>
         <div className="chips wide">
           {sugerida > 0 && sugerida < datos.total && <button type="button" className="chip" onClick={() => set({ recibido: String(sugerida) })}>Seña {money(sugerida)}</button>}
@@ -159,11 +171,28 @@ export function ConfirmarPedido({ s, datos, onClose, onListo }) {
   );
 }
 
+function Material({ m }) {
+  if (!m.lista.length && !m.sinColor) return null;
+  return (
+    <div className="material" role="status">
+      <b>¿Llegás con el filamento?</b>
+      {m.lista.map((g) => (
+        <p key={g.material + g.color} className={g.alcanza ? "ok" : "bad"}>
+          {g.alcanza ? "✓" : "✕"} {g.color} ({g.material}): necesitás {g.gramos} g
+          {g.colores.length ? ` y tenés ${g.colores.map((c) => `${c.libre} g${g.colores.length > 1 ? ` de ${c.color}` : ""}`).join(" y ")} libres${g.alcanza && g.repartido ? ", entre varios rollos" : ""}` : ", no lo tenés en stock"}
+        </p>
+      ))}
+      {m.sinColor > 0 && <p className="muted">Elegí el color para revisar {m.sinColor} g.</p>}
+    </div>
+  );
+}
+
 export default function Cotizar({ s, nav, borrador: b, setBorrador }) {
   const [q, setQ] = useState("");
   const [cats, setCats] = useState([]);
   const [aMedida, setAMedida] = useState(false);
   const [confirmar, setConfirmar] = useState(false);
+  const [imagen, setImagen] = useState(null); // presupuesto guardado que se muestra como imagen
   const set = (c) => setBorrador((x) => ({ ...x, ...c }));
 
   // El botón flotante desaparece cuando el resumen ya está a la vista.
@@ -182,6 +211,8 @@ export default function Cotizar({ s, nav, borrador: b, setBorrador }) {
   const sinCosto = b.items.some((it) => it.costo == null);
   const categorias = useMemo(() => [...new Set(s.productos.map((p) => p.categoria).filter(Boolean))], [s.productos]);
   const visibles = s.productos.filter((p) => (!cats.length || cats.includes(p.categoria)) && incluye(q, nombreProducto(p)));
+  const material = useMemo(() => revisarMaterial(b.items, s), [b.items, s.productos, s.insumos, s.ventas]); // eslint-disable-line react-hooks/exhaustive-deps
+  const colores = useMemo(() => [...new Set(s.insumos.filter((i) => Number(i.stockRestante) > 0).map((i) => i.color).filter(Boolean))], [s.insumos]);
   const unidades = b.items.reduce((a, it) => a + it.cantidad, 0);
 
   const setItem = (key, c) => setBorrador((x) => ({ ...x, items: x.items.map((it) => (it.key === key ? { ...it, ...c } : it)) }));
@@ -189,7 +220,7 @@ export default function Cotizar({ s, nav, borrador: b, setBorrador }) {
     const ya = b.items.find((it) => it.productoId === p.id && !it.color);
     if (ya) return setItem(ya.key, { cantidad: ya.cantidad + 1 });
     const base = Number(p.precioVenta) || 0;
-    set({ items: [...b.items, { key: uid(), productoId: p.id, nombre: nombreProducto(p), cantidad: 1, base, precioUnitario: precioCanal(base, multDe(canal)), costo: Number(p.costoFinal) || null, color: "" }] });
+    set({ items: [...b.items, { key: uid(), productoId: p.id, nombre: nombreProducto(p), cantidad: 1, base, precioUnitario: precioCanal(base, multDe(canal)), costo: Number(p.costoFinal) || null, color: "", detalle: p.detalle || "" }] });
   }
   function cambiarCanal(c) {
     set({ canal: c, items: b.items.map((it) => (it.manual ? it : { ...it, precioUnitario: precioCanal(it.base ?? it.precioUnitario, multDe(c)) })) });
@@ -207,7 +238,7 @@ export default function Cotizar({ s, nav, borrador: b, setBorrador }) {
       s.add("presupuestos", { id, notas: "", ...p });
       set({ id });
     }
-    return textoPresupuesto({ ...p, items });
+    return { ...p, items };
   }
   const falta = !b.items.length ? "Agregá al menos un producto." : !b.cliente.trim() ? "Poné el nombre del cliente para guardar o enviar." : "";
 
@@ -232,7 +263,7 @@ export default function Cotizar({ s, nav, borrador: b, setBorrador }) {
                   <Foto p={p} />
                   {n > 0 && <i className="badge">{n}</i>}
                   <span className="info">
-                    <b>{p.nombre}</b><small>{[p.categoria, p.variante].filter(Boolean).join(" · ")}</small>
+                    <b>{p.nombre}</b><small>{p.detalle || [p.categoria, p.variante].filter(Boolean).join(" · ")}</small>
                     <em>{money(precioCanal(p.precioVenta, multDe(canal)))}</em>
                   </span>
                 </button>
@@ -252,16 +283,19 @@ export default function Cotizar({ s, nav, borrador: b, setBorrador }) {
                     <b>{it.nombre}</b>
                     <button type="button" className="icon" aria-label={`Quitar ${it.nombre}`} onClick={() => set({ items: b.items.filter((x) => x !== it) })}><X size={17} /></button>
                   </div>
+                  {it.detalle && <small className="muted">{it.detalle}</small>}
                   <div className="line-controls">
                     <Stepper value={it.cantidad} onChange={(v) => setItem(it.key, { cantidad: v })} />
                     <Num aria-label="Precio por unidad" value={it.precioUnitario} onChange={(v) => setItem(it.key, { precioUnitario: v === "" ? "" : Number(v), manual: true })} />
                     <strong>{money(it.cantidad * it.precioUnitario)}</strong>
                   </div>
-                  <input aria-label="Color" placeholder="Color (opcional)" value={it.color || ""} onChange={(e) => setItem(it.key, { color: e.target.value })} />
+                  <input aria-label="Color" list="lista-colores" autoComplete="off" placeholder="Color (opcional)" value={it.color || ""} onChange={(e) => setItem(it.key, { color: e.target.value })} />
                 </div>
               ))}
+              <datalist id="lista-colores">{colores.map((c) => <option key={c} value={c} />)}</datalist>
             </div>
           )}
+          <Material m={material} />
           <div className="form">
             <CamposCliente s={s} value={b} onChange={set} />
             <Field label="Canal de venta" wide hint={multDe(canal) !== 1 ? `Los precios incluyen el recargo x${multDe(canal)} de este canal.` : ""}>
@@ -286,9 +320,10 @@ export default function Cotizar({ s, nav, borrador: b, setBorrador }) {
             )}
           </div>
           {falta && <p className="small muted">{falta}</p>}
-          <Btn kind="wa" disabled={!!falta} onClick={() => { abrirWhatsapp(b.telefono, guardar()); s.avisar("Presupuesto guardado"); }}><MessageCircle size={17} /> Guardar y enviar por WhatsApp</Btn>
+          <Btn kind="wa" disabled={!!falta} onClick={() => { abrirWhatsapp(b.telefono, textoPresupuesto(guardar())); s.avisar("Presupuesto guardado"); }}><MessageCircle size={17} /> Guardar y enviar por WhatsApp</Btn>
           <div className="order-actions">
-            <Btn disabled={!!falta} onClick={async () => s.avisar((await copiar(guardar())) ? "Guardado y copiado" : "Guardado. No se pudo copiar el texto")}><Copy size={15} /> Guardar y copiar</Btn>
+            <Btn disabled={!!falta} onClick={async () => s.avisar((await copiar(textoPresupuesto(guardar()))) ? "Guardado y copiado" : "Guardado. No se pudo copiar el texto")}><Copy size={15} /> Copiar</Btn>
+            <Btn disabled={!!falta} onClick={() => setImagen(guardar())}><Imagen size={15} /> Imagen</Btn>
             <Btn disabled={!b.items.length} onClick={() => setConfirmar(true)}><ShoppingBag size={15} /> Ya es venta</Btn>
           </div>
         </section>
@@ -302,10 +337,11 @@ export default function Cotizar({ s, nav, borrador: b, setBorrador }) {
 
       {aMedida && (
         <AMedida s={s} onClose={() => setAMedida(false)} onAdd={(m) => {
-          set({ items: [...b.items, { key: uid(), productoId: "", nombre: m.nombre, cantidad: m.cantidad, base: m.precio, precioUnitario: precioCanal(m.precio, multDe(canal)), costo: m.costo, color: "" }] });
+          set({ items: [...b.items, { key: uid(), productoId: "", nombre: m.nombre, cantidad: m.cantidad, base: m.precio, precioUnitario: precioCanal(m.precio, multDe(canal)), costo: m.costo, color: "", gramos: m.gramos, horas: m.horas, material: m.material }] });
           setAMedida(false);
         }} />
       )}
+      {imagen && <ImagenPresupuesto s={s} p={imagen} onClose={() => setImagen(null)} />}
       {confirmar && (
         <ConfirmarPedido
           s={s} datos={{ ...b, canal, total }} onClose={() => setConfirmar(false)}

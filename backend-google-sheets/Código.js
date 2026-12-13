@@ -35,9 +35,9 @@
  */
 
 const SHEETS = {
-  Productos: ['id','categoria','nombre','variante','tamaño','pesoGramos','horasImpresion','costoFilamento','costoLuz','manoObra','insumos','packaging','costoFinal','margen','precioVenta','ganancia','activo','tagline','descripcion','medidas','luz','alimentacion','coloresDisponibles','imagenNombre','imagenUrl'],
+  Productos: ['id','categoria','nombre','variante','tamaño','pesoGramos','horasImpresion','costoFilamento','costoLuz','manoObra','insumos','packaging','costoFinal','margen','precioVenta','ganancia','activo','tagline','descripcion','medidas','luz','alimentacion','coloresDisponibles','imagenNombre','imagenUrl','material','partes','oculto'],
   Insumos: ['id','tipo','material','color','acabado','marca','pesoRollo','costoRollo','costoPorGramo','stockRestante'],
-  Ventas: ['id','fecha','cliente','productoId','productoNombre','descripcionMedida','color','colorTulipa','colorBase','cantidad','precioUnitario','total','canal','metodoPago','estado','notas','comprobanteNombre','comprobanteUrl','pagos','fechaEntrega','telefono'],
+  Ventas: ['id','fecha','cliente','productoId','productoNombre','descripcionMedida','color','colorTulipa','colorBase','cantidad','precioUnitario','total','canal','metodoPago','estado','notas','comprobanteNombre','comprobanteUrl','pagos','fechaEntrega','telefono','filamento','gramos','horas','material'],
   Gastos: ['id','fecha','categoria','descripcion','monto','tipo','comprobante'],
   GastosRecurrentes: ['id','concepto','monto','frecuencia','proximoPago','activo','categoria'],
   Presupuestos: ['id','fecha','cliente','telefono','contacto','items','total','validoHasta','estado','notas'],
@@ -101,10 +101,13 @@ function doPost(e) {
 
     if (action === 'upload_file') return json_(uploadFile_(body.filename, body.dataUrl));
 
+    if (action === 'backup') return json_(copiaSeguridad_(body.forzar));
+
     if (!sheet) return json_({ error: 'Falta sheet' });
     if (action === 'create') return json_(createRow_(sheet, data));
     if (action === 'update') return json_(updateRow_(sheet, id, data));
     if (action === 'delete') return json_({ deleted: deleteRow_(sheet, id) });
+    if (action === 'bulk_update') return json_(data.map(d => updateRow_(sheet, d.id, d)));
     if (action === 'bulk_create') return json_(data.map(d => createRow_(sheet, d)));
 
     return json_({ error: 'Action desconocida: ' + action });
@@ -131,6 +134,36 @@ function getOrCreateFolder_(name) {
   const folders = DriveApp.getFoldersByName(name);
   if (folders.hasNext()) return folders.next();
   return DriveApp.createFolder(name);
+}
+
+// ---------- copia de seguridad ----------
+
+// La app la pide al abrirse. Copia la planilla si la última copia tiene 7 días o más
+// y conserva las 8 más nuevas (las anteriores van a la papelera de Drive).
+function copiaSeguridad_(forzar) {
+  const PREFIJO = 'Copia Nintai ';
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const carpeta = getOrCreateFolder_('Nintai - Copias de seguridad');
+    const copias = [];
+    const it = carpeta.getFiles();
+    while (it.hasNext()) {
+      const f = it.next();
+      if (f.getName().indexOf(PREFIJO) === 0) copias.push(f);
+    }
+    copias.sort((a, b) => b.getDateCreated() - a.getDateCreated());
+    const dias = copias.length ? (Date.now() - copias[0].getDateCreated().getTime()) / 86400000 : Infinity;
+    if (forzar || dias >= 7) {
+      const fecha = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH.mm');
+      const id = SpreadsheetApp.getActiveSpreadsheet().getId();
+      copias.unshift(DriveApp.getFileById(id).makeCopy(PREFIJO + fecha, carpeta));
+      copias.slice(8).forEach(f => f.setTrashed(true));
+    }
+    return { fecha: copias[0].getDateCreated().toISOString(), carpeta: carpeta.getUrl() };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 // ---------- helpers de lectura/escritura ----------

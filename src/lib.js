@@ -84,9 +84,136 @@ export function calcularCosto({ gramos, costoGramo, horas, manoObra, insumos, pa
   return { costoFilamento, costoLuz, costoFinal, precio, ganancia: precio - costoFinal };
 }
 
+/* ---- productos: combos, material y arreglos ---- */
+export const MATERIALES = ["PLA", "PETG"];
+export const materialDe = (x) => (/petg/i.test(x?.material || "") ? "PETG" : "PLA");
+export const precioKilo = (cf, material) => Number(cf[material.toLowerCase()]) || 0;
+export const partesDe = (p) => parseJSON(p.partes);
+
+// La planilla convirtió algunos números en fechas ("2.6" quedó como 2 de junio): acá se recuperan.
+const esFecha = (x) => typeof x === "string" && /^\d{4}-\d\d-\d\dT/.test(x);
+function reparar(p, cf) {
+  const x = { ...p, pesoGramos: Number(p.pesoGramos) || 0 };
+  if (esFecha(p.horasImpresion)) {
+    const [, m, d] = p.horasImpresion.slice(0, 10).split("-").map(Number);
+    const segunLuz = (Number(p.costoLuz) || 0) / (costoHora(cf) || 1);
+    x.horasImpresion = [Number(`${d}.${m}`), Number(`${d}.0${m}`)].sort((a, b) => Math.abs(a - segunLuz) - Math.abs(b - segunLuz))[0];
+  }
+  if (esFecha(p.margen) || Number(p.margen) > 10) {
+    const costo = Number(p.costoFinal) || 0;
+    x.margen = costo ? Math.round((Number(p.precioVenta) / costo - 1) * 100) / 100 : 0.5;
+  }
+  return x;
+}
+
+// El costo, el peso y las horas de un combo salen siempre de sus partes.
+export function prepararProductos(lista, cf) {
+  const base = lista.map((p) => reparar(p, cf));
+  const porId = new Map(base.map((p) => [p.id, p]));
+  return base.map((p) => {
+    const partes = partesDe(p).map((x) => ({ p: porId.get(x.id), n: Number(x.cantidad) || 1 })).filter((x) => x.p);
+    if (!partes.length) return p;
+    const suma = (k) => partes.reduce((a, x) => a + (Number(x.p[k]) || 0) * x.n, 0);
+    const packaging = Number(p.packaging) || 0;
+    const costoFinal = suma("costoFinal") - suma("packaging") + packaging;
+    return {
+      ...p, packaging, costoFinal, ganancia: (Number(p.precioVenta) || 0) - costoFinal,
+      pesoGramos: suma("pesoGramos"), horasImpresion: suma("horasImpresion"), costoFilamento: suma("costoFilamento"),
+      costoLuz: suma("costoLuz"), manoObra: suma("manoObra"), insumos: suma("insumos"),
+      detalle: partes.map((x) => `${x.n > 1 ? `${x.n}× ` : ""}${[x.p.nombre, x.p.variante !== "Única" && x.p.variante].filter(Boolean).join(" ")}`).join(" + "),
+    };
+  });
+}
+
+// Gramos que lleva una unidad, por material: { PLA: 120 }
+export function gramosDe(p, productos) {
+  const g = {};
+  const sumar = (x, n) => { if (Number(x.pesoGramos) > 0) g[materialDe(x)] = (g[materialDe(x)] || 0) + x.pesoGramos * n; };
+  const partes = partesDe(p);
+  if (!partes.length) sumar(p, 1);
+  partes.forEach((x) => { const q = productos.find((y) => y.id === x.id); if (q) sumar(q, Number(x.cantidad) || 1); });
+  return g;
+}
+
+/* ---- filamento y tiempos. Sirven para un pedido o para un ítem de cotización ---- */
+export function gramosPedido(v, productos) {
+  const p = v.productoId && productos.find((x) => x.id === v.productoId);
+  const unidad = p ? gramosDe(p, productos) : Number(v.gramos) > 0 ? { [materialDe(v)]: Number(v.gramos) } : {};
+  return Object.entries(unidad).map(([material, g]) => ({ material, gramos: Math.round(g * (Number(v.cantidad) || 1) * 10) / 10 }));
+}
+export function horasPedido(v, productos) {
+  const p = v.productoId && productos.find((x) => x.id === v.productoId);
+  return (Number(p ? p.horasImpresion : v.horas) || 0) * (Number(v.cantidad) || 1);
+}
+
+// "Tulipa blanca" encuentra el filamento "Blanco": ignora acentos, mayúsculas y género.
+const raiz = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[oa]s?(?=\s|,|$)/g, "").trim();
+export const filamentosPara = (texto, material, insumos) => {
+  const t = raiz(texto);
+  return insumos.filter((i) => materialDe(i) === material && raiz(i.color) && t.includes(raiz(i.color)));
+};
+
+// ¿Alcanza el filamento para esta cotización? Descuenta lo que ya piden los pedidos sin empezar.
+export function revisarMaterial(items, s) {
+  const grupos = new Map();
+  let sinColor = 0;
+  items.forEach((it) => gramosPedido(it, s.productos).forEach(({ material, gramos }) => {
+    if (!raiz(it.color)) { sinColor += gramos; return; }
+    const k = material + raiz(it.color);
+    const g = grupos.get(k) || { material, color: it.color.trim(), gramos: 0 };
+    g.gramos += gramos;
+    grupos.set(k, g);
+  }));
+  const reservado = (color, material) => s.ventas
+    .filter((v) => v.estado === "Ingresado" && !v.filamento && raiz(coloresDe(v)).includes(raiz(color)))
+    .reduce((a, v) => a + (gramosPedido(v, s.productos).find((x) => x.material === material)?.gramos || 0), 0);
+  const lista = [...grupos.values()].map((g) => {
+    const rollos = filamentosPara(g.color, g.material, s.insumos);
+    const stock = new Map();
+    rollos.forEach((i) => stock.set(i.color, (stock.get(i.color) || 0) + Math.max(0, Number(i.stockRestante) || 0)));
+    const colores = [...stock].map(([color, n]) => ({ color, libre: Math.max(0, Math.round(n - reservado(color, g.material))) }));
+    const libre = colores.reduce((a, c) => a + c.libre, 0);
+    const repartido = colores.length === 1 && !rollos.some((i) => Number(i.stockRestante) >= g.gramos); // alcanza, pero sumando rollos
+    return { ...g, gramos: Math.round(g.gramos), colores, repartido, alcanza: colores.length > 0 && colores.every((c) => c.libre > 0) && libre >= g.gramos };
+  });
+  return { lista, sinColor: Math.round(sinColor) };
+}
+
+// Fecha realista: horas en cola + las de este pedido, a las horas por día que imprimís, más un día de terminación.
+export function sugerirEntrega(items, s) {
+  const cola = s.ventas.filter((v) => v.estado === "Ingresado" || v.estado === "En preparación");
+  const sumar = (l) => l.reduce((a, x) => a + horasPedido(x, s.productos), 0);
+  const enCola = sumar(cola), propias = sumar(items);
+  const dias = Math.ceil((enCola + propias) / (Number(s.costos.horasDia) || 12)) + 1;
+  return { fecha: addDays(isoDate(), dias), enCola, propias, sinHoras: cola.filter((v) => !horasPedido(v, s.productos)).length };
+}
+
+/* ---- precios según el valor del filamento ----
+   modo: "margen" mantiene tu % de ganancia, "costo" suma solo lo que cambió el costo, "no" deja los precios. */
+export function recalcularPrecios(productos, kilo, modo, categorias) {
+  return productos.map((p) => {
+    const gramos = Object.entries(gramosDe(p, productos));
+    if (!gramos.length) return null;
+    if (gramos.some(([m]) => !kilo[m])) return { p, falta: true };
+    const filamento = gramos.reduce((a, [m, g]) => a + (g * kilo[m]) / 1000, 0);
+    const antes = Number(p.costoFilamento) || 0;
+    const costo = (Number(p.costoFinal) || 0) + filamento - antes;
+    const actual = Number(p.precioVenta) || 0;
+    // Si el filamento figuraba en $0 era un dato sin cargar: se corrige el costo, pero el precio no se toca.
+    const partes = partesDe(p).map((x) => ({ q: productos.find((y) => y.id === x.id), n: Number(x.cantidad) || 1 })).filter((x) => x.q);
+    const sinCargar = (q, n) => (Number(q.costoFilamento) ? 0 : ((q.pesoGramos || 0) * kilo[materialDe(q)] * n) / 1000);
+    const corregido = partes.length ? partes.reduce((a, x) => a + sinCargar(x.q, x.n), 0) : sinCargar(p, 1);
+    const cambio = filamento - antes - corregido;
+    let precio = actual;
+    if (modo !== "no" && Math.abs(cambio) >= 1 && (!categorias.length || categorias.includes(p.categoria)))
+      precio = redondear(modo === "margen" ? (actual * costo) / (costo - cambio) : actual + cambio);
+    return { p, costo, costoFilamento: filamento, precio, actual, cambia: Math.abs(filamento - antes) >= 1 || precio !== actual };
+  }).filter(Boolean);
+}
+
 /* ---- presupuestos ---- */
 export const itemsDe = (p) => parseJSON(p.items);
-const subtotalItem = (it) => (Number(it.cantidad) || 0) * (Number(it.precioUnitario) || 0);
+export const subtotalItem = (it) => (Number(it.cantidad) || 0) * (Number(it.precioUnitario) || 0);
 export function totales(items, descuento = 0) {
   const subtotal = items.reduce((a, it) => a + subtotalItem(it), 0);
   const total = Math.round(subtotal * (1 - (Number(descuento) || 0) / 100));
@@ -109,7 +236,7 @@ export function textoPresupuesto({ cliente, items, total, validoHasta }) {
   return [
     `¡Hola${cliente ? " " + cliente : ""}! Te paso el presupuesto de Nintai 忍`,
     "",
-    ...items.map((it) => `• ${it.cantidad}x ${it.nombre}${it.color ? ` (${it.color})` : ""} — ${money(subtotalItem(it))}`),
+    ...items.map((it) => `• ${it.cantidad}x ${it.nombre}${it.color ? ` (${it.color})` : ""} — ${money(subtotalItem(it))}${it.detalle ? `\n   Incluye: ${it.detalle}` : ""}`),
     "",
     subtotal > total ? `Descuento: -${money(subtotal - total)}` : null,
     `*Total: ${money(total)}*`,
@@ -132,9 +259,10 @@ export async function copiar(texto) {
 }
 
 // Los links de Drive abren un visor, no la imagen: se pasan a su versión miniatura para poder mostrarla.
+// lh3 permite además usar la foto dentro de la imagen del presupuesto.
 export const urlImagen = (u) => {
   const id = /drive\.google\.com/.test(u || "") && (u.match(/\/d\/([\w-]+)/) || u.match(/[?&]id=([\w-]+)/));
-  return id ? `https://drive.google.com/thumbnail?id=${id[1]}&sz=w1000` : u;
+  return id ? `https://lh3.googleusercontent.com/d/${id[1]}=w1000` : u;
 };
 
 /* ---- clientes: se arman solos a partir de ventas y presupuestos ---- */

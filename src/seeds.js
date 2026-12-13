@@ -52,5 +52,9 @@ export const SEED_COSTOS_FIJOS = {
   precioKwh: 203.5,
   vidaUtilHs: 4000,
   costoEquipo: 1300000,
+  pla: 20000, // precio del kilo
+  petg: 0, // 0 = sin cargar
+  horasDia: 12,
+  whatsapp: "",
 };
 

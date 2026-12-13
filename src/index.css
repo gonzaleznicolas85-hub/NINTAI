@@ -126,6 +126,11 @@ button.kpi:hover { border-color: var(--soft); }
 .section-title { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 4px; }
 details > summary { cursor: pointer; font-weight: 600; font-size: 14px; padding: 8px 0; }
 
+.check { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 600; font-size: 14px; }
+.check input { width: 22px; height: 22px; min-height: 0; accent-color: var(--hanko); }
+.material { background: var(--dim); border-radius: 12px; padding: 12px 14px; font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
+.combo-lista { max-height: 320px; overflow: auto; }
+
 /* pedidos */
 .cards { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); }
 .order { display: flex; flex-direction: column; gap: 10px; padding: 14px; }
@@ -199,6 +204,15 @@ details > summary { cursor: pointer; font-weight: 600; font-size: 14px; padding:
 .cat-card dt { opacity: .65; }
 .cat-card dd { margin: 0; text-align: right; }
 .gold { color: #d8a945; }
+
+body.publico .main { padding-bottom: 40px; }
+body.publico .cat-hero { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+body.publico .cat-hero h1 { font-size: 40px; letter-spacing: 3px; }
+body.publico .cat-hero .small { opacity: .75; margin-top: 8px; }
+body.publico .cat-card h3 { font-size: 20px; }
+.suave { opacity: .7; }
+.cat-pie { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 4px; }
+.cat-pie strong { font-size: 20px; }
 
 /* ventanas */
 dialog.sheet { padding: 0; border: 0; background: transparent; width: 100%; max-width: 100%; height: 100%; max-height: 100%; margin: 0; color: var(--ink); overflow: hidden; }

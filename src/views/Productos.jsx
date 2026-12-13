@@ -1,20 +1,22 @@
 import React, { useMemo, useState } from "react";
-import { Copy, Download, Plus, Trash2 } from "lucide-react";
-import { Btn, BtnBorrar, Empty, Field, Filtros, Head, Num, Sheet, Subir } from "../ui.jsx";
-import { calcularCosto, copiar, costoHora, incluye, money, nombreProducto, uid } from "../lib.js";
-import { Foto } from "./Cotizar.jsx";
+import { Boxes, Copy, Download, ExternalLink, Plus, Share2, Tags, Trash2 } from "lucide-react";
+import { Btn, BtnBorrar, Empty, Field, Filtros, Foto, Head, Num, Select, Sheet, Subir } from "../ui.jsx";
+import { calcularCosto, copiar, costoHora, incluye, materialDe, MATERIALES, money, nombreProducto, precioKilo, uid } from "../lib.js";
+import { CATALOGO_URL } from "../config.js";
+import EditorCombo, { Publico } from "./Combo.jsx";
+import Precios from "./Precios.jsx";
 
 const NUEVO = {
   categoria: "Lámpara", nombre: "", variante: "", pesoGramos: "", horasImpresion: "", manoObra: 0, insumos: 0,
   packaging: 1203, margen: 0.5, costoFinal: "", precioVenta: "", tagline: "", descripcion: "", medidas: "", luz: "",
-  alimentacion: "", coloresDisponibles: "", imagenNombre: "", imagenUrl: "",
+  alimentacion: "", coloresDisponibles: "", imagenNombre: "", imagenUrl: "", material: "PLA", oculto: "",
 };
 const FICHA = [["tagline", "Frase"], ["coloresDisponibles", "Colores"], ["medidas", "Medidas"], ["luz", "Luz"], ["alimentacion", "Alimentación"]];
 
 function Editor({ p, s, categorias, onClose }) {
   const peso = Number(p?.pesoGramos) || 0;
   const [f, setF] = useState(p ? { ...p } : NUEVO);
-  const [costoGramo, setCostoGramo] = useState(peso && Number(p.costoFilamento) ? Math.round((p.costoFilamento / peso) * 100) / 100 : 20);
+  const [costoGramo, setCostoGramo] = useState(peso && Number(p.costoFilamento) ? Math.round((p.costoFilamento / peso) * 100) / 100 : precioKilo(s.costos, materialDe(p)) / 1000);
   const set = (c) => setF((x) => ({ ...x, ...c }));
   const calc = calcularCosto({ ...f, gramos: f.pesoGramos, horas: f.horasImpresion, costoGramo }, s.costos);
   // En un producto nuevo, lo que no escribas a mano sale del cálculo.
@@ -56,7 +58,8 @@ function Editor({ p, s, categorias, onClose }) {
         <div className="stack">
           <div className="form">
             <Field label="Peso (g)"><Num {...num("pesoGramos")} /></Field>
-            <Field label="Costo por gramo"><Num value={costoGramo} onChange={setCostoGramo} /></Field>
+            <Field label="Filamento"><Select value={materialDe(f)} options={MATERIALES} onChange={(m) => { set({ material: m }); setCostoGramo(precioKilo(s.costos, m) / 1000); }} /></Field>
+            <Field label="Costo por gramo" hint={costoGramo ? "" : `Cargá el kilo de ${materialDe(f)} en Precios`}><Num value={costoGramo} onChange={setCostoGramo} /></Field>
             <Field label="Horas de impresión"><Num {...num("horasImpresion")} /></Field>
             <Field label="Mano de obra"><Num {...num("manoObra")} /></Field>
             <Field label="Insumos"><Num {...num("insumos")} /></Field>
@@ -75,6 +78,7 @@ function Editor({ p, s, categorias, onClose }) {
             try { const url = await s.subirArchivo(file); set({ imagenUrl: url, imagenNombre: file.name }); } catch { s.avisar("No se pudo subir la foto.", "error"); }
           }}>{f.imagenUrl ? "Cambiar foto" : "Subir foto"}</Subir></div>
           <Field label="Descripción"><textarea {...txt("descripcion")} /></Field>
+          <Publico f={f} set={set} />
           {FICHA.map(([k, l]) => <Field key={k} label={l}><input {...txt(k)} /></Field>)}
         </div>
       </details>
@@ -86,12 +90,18 @@ function Editor({ p, s, categorias, onClose }) {
 export default function Productos({ s }) {
   const [q, setQ] = useState("");
   const [cats, setCats] = useState([]);
-  const [edit, setEdit] = useState(null); // producto, "nuevo" o null
+  const [edit, setEdit] = useState(null); // producto, "nuevo", "combo", "precios" o null
+  const cerrar = () => setEdit(null);
+  const esCombo = edit === "combo" || !!edit?.partes;
   const categorias = useMemo(() => [...new Set(s.productos.map((p) => p.categoria).filter(Boolean))], [s.productos]);
   const lista = s.productos.filter((p) => (!cats.length || cats.includes(p.categoria)) && incluye(q, nombreProducto(p)));
   return (
     <div className="page">
-      <Head title="Productos" sub="Tocá uno para cambiar precio, costo o ficha."><Btn kind="accent" onClick={() => setEdit("nuevo")}><Plus size={16} /> Nuevo</Btn></Head>
+      <Head title="Productos" sub="Tocá uno para cambiar precio, costo o ficha.">
+        <Btn onClick={() => setEdit("precios")}><Tags size={15} /> Precios</Btn>
+        <Btn onClick={() => setEdit("combo")}><Boxes size={15} /> Combo</Btn>
+        <Btn kind="accent" onClick={() => setEdit("nuevo")}><Plus size={16} /> Nuevo</Btn>
+      </Head>
       <Filtros q={q} onQ={setQ} placeholder="Buscar producto" grupos={[{ label: "Categoría", options: categorias, value: cats, onChange: setCats }]} />
       {lista.length === 0 ? <Empty>Ningún producto para mostrar.</Empty> : (
         <div className="card list">
@@ -100,14 +110,16 @@ export default function Productos({ s }) {
             return (
               <button type="button" className="row" key={p.id} style={{ background: "none", border: 0, borderBottom: "1px solid var(--line)", textAlign: "left" }} onClick={() => setEdit(p)}>
                 <Foto p={p} />
-                <span className="row-main"><b>{p.nombre}</b><small>{[p.categoria, p.variante].filter(Boolean).join(" · ")}</small></span>
+                <span className="row-main"><b>{p.nombre}</b><small>{[p.categoria, p.detalle || p.variante].filter(Boolean).join(" · ")}</small></span>
                 <span style={{ textAlign: "right" }}><b>{money(p.precioVenta)}</b><br /><small className={g >= 0 ? "ok" : "bad"}>ganás {money(g)}</small></span>
               </button>
             );
           })}
         </div>
       )}
-      {edit && <Editor p={edit === "nuevo" ? null : edit} s={s} categorias={categorias} onClose={() => setEdit(null)} />}
+      {edit === "precios" && <Precios s={s} categorias={categorias} onClose={cerrar} />}
+      {esCombo && <EditorCombo p={edit === "combo" ? null : edit} nuevo={NUEVO} s={s} onClose={cerrar} />}
+      {edit && edit !== "precios" && !esCombo && <Editor p={edit === "nuevo" ? null : edit} s={s} categorias={categorias} onClose={cerrar} />}
     </div>
   );
 }
@@ -115,15 +127,28 @@ export default function Productos({ s }) {
 export function Catalogo({ s }) {
   const [cats, setCats] = useState([]);
   const categorias = [...new Set(s.productos.map((p) => p.categoria).filter(Boolean))];
-  const lista = s.productos.filter((p) => !cats.length || cats.includes(p.categoria));
+  const visibles = s.productos.filter((p) => !p.oculto);
+  const ocultos = s.productos.length - visibles.length;
+  const lista = visibles.filter((p) => !cats.length || cats.includes(p.categoria));
+  const enlace = CATALOGO_URL || `${window.location.origin}/catalogo`;
+  async function compartir() {
+    if (navigator.share) { try { await navigator.share({ title: "Catálogo Nintai", url: enlace }); } catch { /* canceló */ } return; }
+    s.avisar((await copiar(enlace)) ? "Enlace copiado" : enlace);
+  }
   const grupos = categorias.map((c) => [c, lista.filter((p) => p.categoria === c)]).filter(([, l]) => l.length);
   const texto = ["*Catálogo Nintai 忍*", ...grupos.flatMap(([c, l]) => ["", `*${c}*`, ...l.map((p) => `• ${[p.nombre, p.variante !== "Única" && p.variante].filter(Boolean).join(" ")} — ${money(p.precioVenta)}`)])].join("\n");
   return (
     <div className="page">
       <Head title="Catálogo" sub="Se arma solo con tus productos.">
+        <Btn kind="accent" onClick={compartir}><Share2 size={15} /> Compartir enlace</Btn>
+        <a className="btn btn-ghost" href={enlace} target="_blank" rel="noreferrer"><ExternalLink size={15} /> Ver</a>
         <Btn onClick={async () => s.avisar((await copiar(texto)) ? "Lista de precios copiada" : "No se pudo copiar", "ok")}><Copy size={15} /> Copiar lista</Btn>
         <Btn kind="primary" onClick={() => window.print()}><Download size={15} /> PDF</Btn>
       </Head>
+      <p className="small muted no-print">
+        Con el enlace tus clientes ven solo fotos, descripciones y precios. Los cambios aparecen en unos minutos.{ocultos > 0 && ` Hay ${ocultos} sin mostrar.`} Para
+        sacar un producto, abrilo y destildá «Mostrar en el catálogo» dentro de la ficha.
+      </p>
       <div className="no-print"><Filtros grupos={[{ label: "Categoría", options: categorias, value: cats, onChange: setCats }]} /></div>
       <div className="cat-hero"><h2>NINTAI</h2><p className="gold">Design House</p><p className="small" style={{ opacity: 0.7, marginTop: 10 }}>Colección Japandi. Luz cálida, formas serenas.</p></div>
       {grupos.map(([c, l]) => (
@@ -137,6 +162,7 @@ export function Catalogo({ s }) {
                   <Foto p={p} />
                   <div className="body">
                     <div><h2>{p.nombre}</h2>{p.variante && p.variante !== "Única" && <span style={{ opacity: 0.7 }}>{p.variante}</span>}{p.tagline && <p className="gold">{p.tagline}</p>}</div>
+                    {p.detalle && <p>Incluye: {p.detalle}</p>}
                     {p.descripcion && <p>{p.descripcion}</p>}
                     <dl>{ficha.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}<div><dt>Precio</dt><dd className="gold" style={{ fontSize: 18, fontWeight: 700 }}>{money(p.precioVenta)}</dd></div></dl>
                   </div>

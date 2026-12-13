@@ -1,11 +1,12 @@
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { BookOpen, BarChart3, MoreHorizontal, Home, Layers, Package, Plus, Receipt, Settings, ShoppingBag, Users, Wallet } from "lucide-react";
 import { DEMO, useStore } from "./data.js";
-import { ESTADOS_COMPLETOS, UMBRAL_STOCK_BAJO } from "./lib.js";
+import { ESTADOS_COMPLETOS, ESTADOS_VENTA, UMBRAL_STOCK_BAJO } from "./lib.js";
 import { Btn, Sheet } from "./ui.jsx";
 import Inicio, { Clientes } from "./views/Inicio.jsx";
 import Cotizar, { borradorNuevo } from "./views/Cotizar.jsx";
 import Pedidos, { DetalleVenta } from "./views/Pedidos.jsx";
+import Empezar, { devolverFilamento } from "./views/Empezar.jsx";
 import Productos, { Catalogo } from "./views/Productos.jsx";
 import Finanzas from "./views/Finanzas.jsx";
 import Ajustes, { Facturacion, Stock } from "./views/Ajustes.jsx";
@@ -46,6 +47,7 @@ export default function NintaiApp() {
   const [tab, setTab] = useState(leerHash);
   const [menu, setMenu] = useState(false);
   const [ventaId, setVentaId] = useState(null);
+  const [empezar, setEmpezar] = useState(null); // { id, estado }: pedido al que se le elige el filamento
   const [facturarId, setFacturarId] = useState(null);
   const [vistaPedidos, setVistaPedidos] = useState("activos");
   const [borrador, setBorrador] = useState(borradorNuevo);
@@ -58,7 +60,7 @@ export default function NintaiApp() {
 
   // La pestaña vive en la URL: el botón Atrás del celular vuelve a la pantalla anterior.
   useEffect(() => {
-    const f = () => { setTab(leerHash()); setVentaId(null); setMenu(false); window.scrollTo(0, 0); };
+    const f = () => { setTab(leerHash()); setVentaId(null); setEmpezar(null); setMenu(false); window.scrollTo(0, 0); };
     window.addEventListener("hashchange", f);
     return () => window.removeEventListener("hashchange", f);
   }, []);
@@ -71,11 +73,21 @@ export default function NintaiApp() {
   const nav = {
     ir,
     verVenta: setVentaId,
+    descontar: (v) => setEmpezar({ id: v.id, estado: v.estado }),
+    cambiarEstado: (v, estado) => {
+      const antes = ESTADOS_VENTA.indexOf(v.estado), ahora = ESTADOS_VENTA.indexOf(estado);
+      if (antes === ahora) return;
+      if (antes < 1 && ahora > 0 && !v.filamento && s.insumos.length) { setEmpezar({ id: v.id, estado }); return; }
+      if (ahora === 0 && v.filamento) { devolverFilamento(s, v, { estado }); avisar("El filamento volvió al stock"); return; }
+      s.patch("ventas", v.id, { estado });
+      avisar(`${v.cliente}: ${estado}`);
+    },
     verPedidos: (v) => { setVistaPedidos(v); ir("pedidos"); },
     cotizar: (b) => { if (b) setBorrador(b); ir("cotizar"); },
   };
 
   const venta = s.ventas.find((v) => v.id === ventaId);
+  const aEmpezar = empezar && s.ventas.find((v) => v.id === empezar.id);
   const avisos = {
     pedidos: s.ventas.filter((v) => !ESTADOS_COMPLETOS.includes(v.estado)).length,
     stock: s.insumos.filter((i) => Number(i.stockRestante) < UMBRAL_STOCK_BAJO).length,
@@ -138,6 +150,7 @@ export default function NintaiApp() {
         </Sheet>
       )}
       {venta && <DetalleVenta key={venta.id} v={venta} s={s} nav={nav} onClose={() => setVentaId(null)} />}
+      {aEmpezar && <Empezar key={aEmpezar.id} v={aEmpezar} estado={empezar.estado} s={s} onClose={() => setEmpezar(null)} />}
       {aviso && <Toast key={aviso.n} aviso={aviso} />}
     </div>
   );

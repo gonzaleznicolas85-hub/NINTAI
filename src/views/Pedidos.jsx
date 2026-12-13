@@ -1,11 +1,12 @@
 import React, { useState } from "react";
-import { ArrowRight, MessageCircle, Pencil, Plus, Trash2, Paperclip, Receipt } from "lucide-react";
+import { ArrowRight, Layers, MessageCircle, Pencil, Plus, Trash2, Paperclip, Receipt } from "lucide-react";
 import { Btn, BtnBorrar, Empty, Field, Filtros, Head, Num, Pago, Seg, Select, Sheet, Subir } from "../ui.jsx";
 import {
   abrirWhatsapp, coloresDe, diasHasta, ESTADOS_COMPLETOS, ESTADOS_VENTA, fmtDate, fmtDia, incluye, isoDate, itemsDe,
   METODOS_PAGO, money, nombreProducto, pagadoDe, parseJSON, porFechaDesc, saldoDe, siguienteEstado, textoPresupuesto, uid,
 } from "../lib.js";
 import { borradorDe, CamposCliente, ConfirmarPedido } from "./Cotizar.jsx";
+import { devolverFilamento } from "./Empezar.jsx";
 
 const ACCION = { "En preparación": "Empezar", Completado: "Marcar listo", Entregado: "Marcar entregado", Finalizado: "Finalizar" };
 
@@ -41,7 +42,7 @@ function Tarjeta({ v, s, nav, conEstado }) {
       <Pago total={Number(v.total) || 0} pagado={pagadoDe(v)} />
       <div className="order-actions">
         {sig && sig !== "Finalizado" ? (
-          <Btn size="sm" kind="primary" onClick={() => { s.patch("ventas", v.id, { estado: sig }); s.avisar(`${v.cliente}: ${sig}`); }}>{ACCION[sig]} <ArrowRight size={14} /></Btn>
+          <Btn size="sm" kind="primary" onClick={() => nav.cambiarEstado(v, sig)}>{ACCION[sig]} <ArrowRight size={14} /></Btn>
         ) : (
           <Btn size="sm" onClick={() => nav.verVenta(v.id)}>{saldoDe(v) ? "Registrar pago" : "Ver pedido"}</Btn>
         )}
@@ -104,6 +105,7 @@ export function DetalleVenta({ v, s, nav, onClose }) {
   const [metodo, setMetodo] = useState(v.metodoPago || "Transferencia");
   const [fecha, setFecha] = useState(isoDate());
   const pagos = parseJSON(v.pagos);
+  const usado = parseJSON(v.filamento);
   const saldo = saldoDe(v);
   const idx = ESTADOS_VENTA.indexOf(v.estado);
   const factura = s.facturas.find((f) => f.ventaId === v.id);
@@ -134,9 +136,17 @@ export function DetalleVenta({ v, s, nav, onClose }) {
         <div className="section-title"><h3>Estado</h3><EntregaTag v={v} /></div>
         <div className="steps">
           {ESTADOS_VENTA.map((e, i) => (
-            <button type="button" key={e} className={i <= idx ? "done" : ""} aria-pressed={i === idx} onClick={() => s.patch("ventas", v.id, { estado: e })}>{e}</button>
+            <button type="button" key={e} className={i <= idx ? "done" : ""} aria-pressed={i === idx} onClick={() => nav.cambiarEstado(v, e)}>{e}</button>
           ))}
         </div>
+        {usado.length > 0 ? (
+          <div className="row">
+            <span className="row-main"><b>Filamento usado</b><small>{usado.map((x) => `${x.nombre}: ${x.gramos} g`).join(" · ")}</small></span>
+            <Btn size="sm" onClick={() => { devolverFilamento(s, v); s.avisar("Filamento devuelto al stock"); }}>Devolver</Btn>
+          </div>
+        ) : idx > 0 && v.estado !== "Finalizado" && s.insumos.length > 0 && (
+          <div><Btn size="sm" onClick={() => nav.descontar(v)}><Layers size={15} /> Descontar filamento</Btn></div>
+        )}
       </div>
 
       <div className="card">

@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:catalogo": "vite build --mode catalogo && node -e \"require('fs').renameSync('dist/catalogo.html','dist/index.html')\"",
     "preview": "vite preview"
   },
   "dependencies": {

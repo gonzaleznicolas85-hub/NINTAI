@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
-import { X, Search, Minus, Plus, SlidersHorizontal, Upload } from "lucide-react";
-import { money } from "./lib.js";
+import { X, Search, Minus, Plus, SlidersHorizontal, Upload, Lamp, Sprout, Box } from "lucide-react";
+import { money, urlImagen } from "./lib.js";
 
 export function Head({ title, sub, children }) {
   return (
@@ -11,6 +11,18 @@ export function Head({ title, sub, children }) {
       </div>
       {children && <div className="head-actions no-print">{children}</div>}
     </header>
+  );
+}
+
+export function Foto({ p }) {
+  const [falla, setFalla] = useState(false);
+  const Icono = /l[aá]mpara/i.test(p.categoria) ? Lamp : /maceta/i.test(p.categoria) ? Sprout : Box;
+  return (
+    <span className="thumb">
+      {p.imagenUrl && !falla
+        ? <img src={urlImagen(p.imagenUrl)} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setFalla(true)} />
+        : <Icono size={26} strokeWidth={1.5} aria-hidden />}
+    </span>
   );
 }
 

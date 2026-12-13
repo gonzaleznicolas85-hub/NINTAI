@@ -60,6 +60,21 @@ src/
 
 Para probar sin tocar la planilla, agregá `?demo` a la URL.
 
+## Catálogo para clientes
+
+`/catalogo` es una página pública: muestra fotos, descripciones y precios. No lee la planilla directamente, porque esa
+dirección también da acceso a las ventas. Pasa por `netlify/functions/catalogo.mjs`, que entrega solo los campos
+públicos. Por eso `src/catalogo.jsx` no debe importar `config.js` ni `data.js`.
+
+Para publicarlo en una dirección separada de la app, creá en Netlify otro sitio con este mismo repo y el comando
+`npm run build:catalogo` (carpeta `dist`). Después poné esa dirección en `CATALOGO_URL`, en `src/config.js`.
+
+## Copias de seguridad
+
+Al abrir la app, si pasó una semana, el Apps Script copia la planilla en la carpeta de Drive
+«Nintai - Copias de seguridad» y conserva las últimas 8. Es a propósito que no use un activador de Google: pediría un
+permiso nuevo y la web dejaría de funcionar hasta aceptarlo.
+
 ## Actualizar el Apps Script
 
 El código vive en `backend-google-sheets/` y se publica con [clasp](https://github.com/google/clasp).
